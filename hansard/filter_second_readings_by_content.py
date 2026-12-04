@@ -4,12 +4,16 @@ WHAT THIS SCRIPT DOES
 Step 2 of the Second Reading pipeline: takes every debate section
 collect_all_debates.py found and keeps only the ones that are genuinely a
 Bill's Second Reading, by fetching each debate's REAL CONTENT and
-checking whether the formal motion text -- "Bill be now read a second
-time" -- appears in its first --chars characters. This is the actual
-procedural phrase read out at the start of every Second Reading debate,
-so it's a far more reliable signal than the title-text guess
-collect_second_readings.py relied on (and that approach found zero
-matches against live data anyway).
+checking whether ANY of --phrases (case-insensitive) -- by default
+"Bill be now read a second time", "Bill be read a second time", "read a
+second time" -- appears in its first --chars characters (2000 by
+default). These are the actual procedural wordings read out at the
+start of a Second Reading debate, so this is a far more reliable signal
+than the title-text guess collect_second_readings.py relied on (and that
+approach found zero matches against live data anyway). Note that "read a
+second time" alone is a substring of the other two defaults, so in
+practice it does most of the matching -- the other two are kept mainly
+so MatchedPhrase shows which exact wording appeared, for auditing.
 
 WARNING ON COST: this makes one API call PER DEBATE SECTION, not per
 month -- collect_all_debates.py's output can easily be tens of thousands
@@ -60,7 +64,11 @@ import pandas as pd
 import requests
 
 BASE_URL = "https://hansard-api.parliament.uk"
-DEFAULT_PHRASE = "bill be now read a second time"
+DEFAULT_PHRASES = [
+    "bill be now read a second time",
+    "bill be read a second time",
+    "read a second time",
+]
 
 
 def strip_html(text):
@@ -123,8 +131,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--debates-dir", required=True, help="Folder of all_debates_YYYY-MM.csv from collect_all_debates.py")
     parser.add_argument("--content-cache-dir", required=True, help="Folder to cache each debate's raw JSON (resumable)")
-    parser.add_argument("--phrase", default=DEFAULT_PHRASE, help="Checked case-insensitively against the first --chars characters.")
-    parser.add_argument("--chars", type=int, default=1000)
+    parser.add_argument(
+        "--phrases", nargs="+", default=DEFAULT_PHRASES,
+        help="Matched case-insensitively against the first --chars characters -- a debate is kept if ANY phrase matches.",
+    )
+    parser.add_argument("--chars", type=int, default=2000)
     parser.add_argument("--output", default="second_readings_matched.csv")
     parser.add_argument("--all-results-output", default="second_readings_content_check_all.csv")
     args = parser.parse_args()
@@ -140,7 +151,7 @@ def main():
     debates = debates.dropna(subset=["DebateSectionExtId"]).drop_duplicates(subset=["DebateSectionExtId"])
     print(f"Loaded {before} row(s) from {len(files)} file(s); {len(debates)} unique debate(s) after de-duplication.")
 
-    phrase_lower = args.phrase.lower()
+    phrases_lower = [p.lower() for p in args.phrases]
     rows = []
     n_matched = 0
     n_failed = 0
@@ -151,18 +162,21 @@ def main():
 
         if content is None:
             n_failed += 1
-            rows.append({**row._asdict(), "Matched": False, "FetchStatus": status, "CheckedTextPreview": ""})
+            rows.append({**row._asdict(), "Matched": False, "MatchedPhrase": "", "FetchStatus": status, "CheckedTextPreview": ""})
             if i % 50 == 0 or i == len(debates):
                 print(f"  [{i}/{len(debates)}] processed ({n_matched} matched so far, {n_failed} fetch failure(s))")
             continue
 
         checked_text = extract_clean_text(content, args.chars)
-        matched = phrase_lower in checked_text.lower()
+        checked_text_lower = checked_text.lower()
+        matched_phrases = [p for p, p_lower in zip(args.phrases, phrases_lower) if p_lower in checked_text_lower]
+        matched = bool(matched_phrases)
         if matched:
             n_matched += 1
         rows.append({
             **row._asdict(),
             "Matched": matched,
+            "MatchedPhrase": "; ".join(matched_phrases),
             "FetchStatus": status,
             "CheckedTextPreview": checked_text[:200],
         })
@@ -176,7 +190,7 @@ def main():
     matched_only.to_csv(args.output, index=False)
 
     print(f"\n{'=' * 60}")
-    print(f"Processed {len(debates)} debate(s): {n_matched} matched {args.phrase!r} in the first {args.chars} "
+    print(f"Processed {len(debates)} debate(s): {n_matched} matched one of {args.phrases!r} in the first {args.chars} "
           f"character(s), {n_failed} content-fetch failure(s).")
     print(f"All results (incl. non-matches, for auditing) saved to {args.all_results_output}")
     print(f"Matched-only rows saved to {args.output}")
