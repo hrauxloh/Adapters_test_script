@@ -187,13 +187,56 @@ pip install requests pandas
 python collect_second_readings.py --start-date 1945-01-01 --end-date 2026-11-02 --output-dir second_readings
 ```
 
-**Not yet verified against a live response** (same caveat as everything
-else in this file marked unconfirmed): whether `searchTerm` actually
-narrows anything, whether omitting `--house` returns both Houses or just
-one, and how many of the kept rows are genuine Second Readings vs.
-false-positive title matches. Spot-check a sample of the output's
-`Title` column against the real Hansard record before trusting the full
-1945–present run.
+**Update, now verified against a live response -- the `searchTerm`
+approach above is a dead end:** a real request for `searchTerm=Second
+Reading`, `startDate=2020-01-01`, `endDate=2020-01-31` returned
+`{"Results": [], "TotalResultCount": 0}`. January 2020 definitely had
+sitting days, so this isn't a date-range fluke -- `searchTerm` just
+doesn't match debate titles the way this script assumed.
+`collect_second_readings.py` is kept for reference but should not be
+used; it will silently return nothing.
+
+**Replaced by a two-step, content-based approach**, since there's no
+confirmed structured stage field AND the title/searchTerm shortcut
+turned out not to work either:
+
+1. `collect_all_debates.py` -- pulls EVERY debate section in a date
+   range, no searchTerm, no title filter at all (so nothing can be
+   silently dropped by a filter whose behaviour isn't trustworthy).
+   Same month-chunked, resumable pattern as the scripts above. This
+   produces a large, unfiltered set -- every oral question and
+   statement counts as its own debate section, not just bill debates.
+2. `filter_second_readings_by_content.py` -- fetches each debate's REAL
+   content (`/debates/debate/{id}.json`, cached per-debate to disk, same
+   pattern as `fetch_debate_transcripts.py`) and keeps only the ones
+   where the actual procedural motion text -- "Bill be now read a
+   second time" -- appears in the first 1000 characters. This is the
+   literal wording read out at the start of every genuine Second
+   Reading, so it's a much stronger signal than a title guess. Tested
+   offline (mocked debate content): correctly matches a debate whose
+   text contains the motion, correctly skips one that doesn't, and a
+   re-run against a fully-cached set makes zero new network calls.
+
+**Not yet verified against a live response:** whether this phrase-based
+check has a meaningful false-negative rate (e.g. an unusual motion
+wording, or the phrase landing just past the first 1000 characters for
+some debates) or false-positive rate (the phrase being quoted/referenced
+in an unrelated debate). `filter_second_readings_by_content.py` saves
+ALL processed rows with a `Matched` column and a text preview (not just
+the matches) specifically so this can be audited once real output
+exists.
+
+Also an aside that turned out to matter here: the R package
+`hansard` (rOpenGov)'s `bills()` function, which wraps the legacy
+`data.parliament.uk` Bills API, was considered as a structured
+alternative (it has a `bill_stage_types()` reference function,
+suggesting a real stage field). Confirmed by bisection against the live
+API that this is a dead end for anything recent: `bills(start_date =
+"2018-06-01", end_date = "2020-06-01")` returns 247 bills, but
+`bills(start_date = "2020-01-01", end_date = "2020-06-01")` returns
+zero -- the underlying data source stopped being updated right around
+the turn of 2019/2020, likely when Parliament migrated to
+`bills.parliament.uk`. Not usable for 2020-present.
 
 ## Next steps (not started)
 
