@@ -226,6 +226,28 @@ ALL processed rows with a `Matched` column and a text preview (not just
 the matches) specifically so this can be audited once real output
 exists.
 
+## Collecting raw Commons debate text for your own matching
+
+`fetch_commons_debate_text.py` sits alongside the two-step pipeline above
+for when you want the full debate text yourself rather than
+`filter_second_readings_by_content.py`'s phrase check: it filters
+`collect_all_debates.py`'s output to `House == "Commons"` and saves each
+one's FULL cleaned text (no character cap), one `commons_debate_text_
+YYYY-MM.csv` per month, same resumable pattern as everything else here.
+
+It deliberately reuses the same `--content-cache-dir` convention as
+`filter_second_readings_by_content.py` -- point it at the same cache
+folder and every debate already fetched by that script costs nothing to
+reprocess here (cache hit, no network call); only genuinely new debates
+get fetched. Tested offline (mocked content): confirms House filtering,
+cache-reuse vs. fresh-fetch counts, OrderInSection ordering, span-id/HTML
+cleanup, and that a second run against a fully-cached, fully-saved set
+makes zero network calls.
+
+```bash
+python fetch_commons_debate_text.py --debates-dir all_debates --content-cache-dir debate_content_cache --output-dir commons_debate_text
+```
+
 Also an aside that turned out to matter here: the R package
 `hansard` (rOpenGov)'s `bills()` function, which wraps the legacy
 `data.parliament.uk` Bills API, was considered as a structured
