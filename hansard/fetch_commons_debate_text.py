@@ -97,16 +97,21 @@ def get_debate_content(debate_id, cache_dir, sleep_seconds=0.2):
     return data, "fetched"
 
 
-def extract_full_text(debate_json):
+def extract_full_text(debate_json, min_item_chars=10):
+    # Strip HTML FIRST, then decide whether an item is real content from the
+    # CLEANED length -- see filter_second_readings_by_content.py's
+    # extract_clean_text for why: column-number markers are frequently
+    # embedded INLINE inside a long paragraph, not only as their own
+    # standalone item, so searching the raw HTML for "span id" before
+    # stripping threw away whole substantive paragraphs.
     items = sorted(debate_json.get("Items", []), key=lambda item: item.get("OrderInSection") or 0)
     pieces = []
     for item in items:
         raw_value = item.get("Value") or ""
-        if "span id" in raw_value.lower():
-            continue
         clean = strip_html(raw_value)
-        if clean:
-            pieces.append(clean)
+        if len(clean) < min_item_chars:
+            continue
+        pieces.append(clean)
     return " ".join(pieces)
 
 

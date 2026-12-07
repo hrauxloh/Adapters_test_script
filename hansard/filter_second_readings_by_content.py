@@ -112,16 +112,25 @@ def get_debate_content(debate_id, cache_dir, sleep_seconds=0.2):
     return data, "fetched"
 
 
-def extract_clean_text(debate_json, max_chars):
+def extract_clean_text(debate_json, max_chars, min_item_chars=10):
+    # Strip HTML FIRST, then decide whether an item is real content from the
+    # CLEANED length -- not by searching the raw HTML for "span id" before
+    # stripping. Column-number markers are frequently embedded INLINE inside
+    # a long paragraph (every time a speech crosses a printed column
+    # boundary), not only as their own standalone item; checking the raw
+    # value would throw away the whole paragraph just because one marker is
+    # embedded in it. strip_html already turns an inline <span> into
+    # whitespace, so the real text around it survives -- min_item_chars only
+    # drops items that are PURELY a marker with nothing else (empty/tiny
+    # after stripping).
     items = sorted(debate_json.get("Items", []), key=lambda item: item.get("OrderInSection") or 0)
     pieces = []
     for item in items:
         raw_value = item.get("Value") or ""
-        if "span id" in raw_value.lower():
-            continue
         clean = strip_html(raw_value)
-        if clean:
-            pieces.append(clean)
+        if len(clean) < min_item_chars:
+            continue
+        pieces.append(clean)
         if sum(len(p) for p in pieces) >= max_chars:
             break
     return " ".join(pieces)[:max_chars]

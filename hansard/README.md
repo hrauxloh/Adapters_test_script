@@ -226,6 +226,39 @@ ALL processed rows with a `Matched` column and a text preview (not just
 the matches) specifically so this can be audited once real output
 exists.
 
+## Found-and-fixed bug: whole paragraphs were silently dropped
+
+`extract_clean_text`/`extract_full_text` used to drop an item entirely if
+its RAW (un-stripped) `Value` contained "span id" anywhere -- on the
+assumption that a column-number marker always stands alone as its own
+item. Confirmed false by comparing a real fetched debate's output
+against the actual Hansard page: column markers get embedded INLINE
+inside long paragraphs too, every time a speech crosses a printed column
+boundary, so any item long enough to span a column (i.e. most real
+speeches) was being thrown away wholesale -- the output kept only short
+procedural fragments and silently lost the substantive content, which is
+exactly backwards.
+
+Fixed by stripping HTML FIRST (which already turns an inline `<span>`
+into whitespace, so the surrounding real text survives), THEN deciding
+whether an item is substantive from the CLEANED text's length rather
+than searching the raw HTML before ever touching it -- a `min_item_chars`
+threshold now only drops items that are genuinely nothing but a marker.
+Verified against the exact failure pattern (a paragraph with an inline
+column-number span in the middle of real text) and re-confirmed every
+previous offline test for both `filter_second_readings_by_content.py`
+and `fetch_commons_debate_text.py` still passes.
+
+**This means any earlier Second Reading matching results should be
+treated as unreliable and re-run** -- a genuine motion could have been
+in the same item as a column marker and been dropped before the phrase
+check ever saw it. No new network calls are needed to re-run, though:
+the per-debate content cache stores the raw, unmodified API response, so
+it's still valid -- only the derived OUTPUT files (`second_readings_
+matched.csv`, `second_readings_content_check_all.csv`, and any
+`commons_debate_text_YYYY-MM.csv`) need deleting and regenerating from
+the existing cache.
+
 ## Collecting raw Commons debate text for your own matching
 
 `fetch_commons_debate_text.py` sits alongside the two-step pipeline above
